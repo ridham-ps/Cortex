@@ -1,0 +1,395 @@
+{
+  "summary": {
+    "cases": 13,
+    "passed": 13,
+    "pass_rate": 1.0,
+    "avg_correctness": 0.988,
+    "threshold": 0.9
+  },
+  "cases": [
+    {
+      "id": "entry_point",
+      "question": "Where does the application start, and which routers does it register?",
+      "answer": "The app starts in `app/main.py`. The `create_app()` factory (lines 8\u201312) builds a `FastAPI` instance titled `settings.app_name` and registers two routers:\n\n- `auth.router` under the `/auth` prefix (line 10). It is defined in `app/routes/auth.py:6` and has one endpoint, `POST /login`, so the full path is `POST /auth/login`.\n- `orders.router` under the `/orders` prefix (line 11). It is defined in `app/routes/orders.py:6` and has one endpoint, `POST /`, so the full path is `POST /orders/`.\n\nAt import time, line 15 runs `app = create_app()`. That module-level `app` is what an ASGI server uses. If you run the file directly, lines 17\u201319 start it with `uvicorn.run(app, host=\"0.0.0.0\", port=8080)`.\n\n**General note (not from the repo):**\nYou can also start it with `uvicorn app.main:app --port 8080` from the repo root. Add `--reload` for development.",
+      "sources": [
+        "app/main.py",
+        "app/routes/auth.py",
+        "app/routes/orders.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "Grep",
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "latency_s": 15.4,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "discount_rule",
+      "question": "What discount do orders get, and when does it apply?",
+      "answer": "Orders get **10% off when the cart subtotal is strictly greater than 100.0**. At 100.0 or below, no discount applies.\n\n**Where it happens:** In `app/services/orders.py:13-17`, `apply_discount()` checks `subtotal > settings.discount_threshold`. If the check passes, it returns `round(subtotal * (1 - settings.discount_rate), 2)`. Otherwise it returns the subtotal unchanged.\n\n**The values:** Both numbers are hard-coded defaults in the `Settings` dataclass in `app/config.py:10-11`: `discount_threshold = 100.0` and `discount_rate = 0.10`. No environment variable overrides them; only `database_path` reads one, via `SHOP_DB_PATH`.\n\n**When it runs:** `create_order()` in `app/services/orders.py:20-25` runs these steps in order:\n1. It rejects carts with more than `max_cart_items` (50) by raising `CartTooLarge`, which the route turns into an HTTP 400.\n2. It computes the subtotal as `sum(price * quantity)`, with `quantity` defaulting to 1.\n3. It stores `apply_discount(subtotal)` as the order's `total`.\n\nThe `POST /` route in `app/routes/orders.py` returns only `order_id` and the final `total`. Neither the response nor the database (`orders` table: `id`, `user_id`, `items`, `total`) records the pre-discount subtotal or whether a discount was applied.\n\nTwo edge cases:\n- Because the check is `>`, a subtotal of exactly 100.00 pays full price.\n- Only discounted totals are rounded to 2 decimal places. Undiscounted subtotals are stored exactly as summed.",
+      "sources": [
+        "app/services/orders.py",
+        "app/config.py",
+        "app/routes/orders.py",
+        "app/db/repository.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Grep"
+      ],
+      "latency_s": 19.3,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 0.97,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "password_hashing",
+      "question": "How are user passwords verified?",
+      "answer": "Passwords are checked with salted PBKDF2-HMAC-SHA256, and the hashes are compared in constant time.\n\n**How a login works:**\n\n1. **Route.** `POST /login` in `app/routes/auth.py` (lines 14\u201319) receives a `LoginBody` with `username` and `password` and calls `login()`. If it gets `None` back, it returns a **401 \"invalid credentials\"**.\n2. **Look up the user.** `login()` in `app/services/auth.py` (lines 12\u201320) calls `UserRepository.find_by_username`. That function in `app/db/repository.py` (lines 26\u201331) reads `id, username, password_hash, salt` from the SQLite `users` table. Both the hash and the salt are stored as BLOBs, one salt per user.\n3. **Verify.** `login()` calls `verify_password(password, user.password_hash, user.salt)`. This is in `app/services/hashing.py`:\n   - `hash_password` (line 7\u20138) computes `hashlib.pbkdf2_hmac(\"sha256\", password.encode(), salt, ITERATIONS)` with `ITERATIONS = 100_000`.\n   - `verify_password` (line 11\u201312) hashes the password the user entered and compares it with the stored hash using `hmac.compare_digest`. This comparison takes the same time whether or not the hashes match, which prevents timing attacks.\n4. **Issue a token.** If the password matches, `login()` creates a token with `secrets.token_urlsafe(32)`. It keeps the token in an in-memory `_tokens` dict, together with the user ID and an expiry set by `settings.token_ttl_minutes`.\n\nThe code treats an unknown user and a wrong password the same way. Both return `None`, so the API gives the same 401 in both cases and doesn't reveal which usernames exist. However, when the username doesn't exist, the hashing step is skipped, so that response comes back faster.\n\n**General note (not from the repo):** OWASP currently recommends about 600,000 iterations for PBKDF2-HMAC-SHA256, so 100,000 is on the low side. Argon2id or bcrypt are often preferred. Also, because the tokens live in an in-memory dict, they are lost when the process restarts and aren't shared between multiple workers.",
+      "sources": [
+        "app/services/hashing.py",
+        "app/services/auth.py",
+        "app/routes/auth.py",
+        "app/db/repository.py",
+        "app/models.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Grep"
+      ],
+      "latency_s": 17.9,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "token_lifetime",
+      "question": "How long is a login token valid?",
+      "answer": "A login token is set to last **30 minutes**.\n\n- In `app/config.py` at line 9, `Settings.token_ttl_minutes` is hard-coded to `30`. No environment variable overrides it. Only `database_path` reads from the environment.\n- In `app/services/auth.py`, `login()` creates a random token with `secrets.token_urlsafe(32)` (line 17). It sets the expiry to `datetime.now(timezone.utc) + timedelta(minutes=settings.token_ttl_minutes)` (line 18) and saves `(user.id, expires)` in the in-memory `_tokens` dict (line 19).\n\n**Caveat:** I couldn't find any code that checks that expiry. `_tokens` is only used at line 9, where it's declared, and line 19, where it's written. Nothing reads a token back or compares `expires` to the current time. As the code stands, the 30-minute limit is recorded but not enforced. Also, because `_tokens` lives in memory, every token is lost when the process restarts.",
+      "sources": [
+        "app/config.py",
+        "app/services/auth.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "Grep",
+        "Read",
+        "Read",
+        "Grep"
+      ],
+      "latency_s": 17.9,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "order_flow",
+      "question": "Trace what happens when a client creates an order.",
+      "answer": "Creating an order goes through three layers: route, then service, then repository. It ends with one SQLite `INSERT`.\n\n1. **Routing.** `app/main.py:11` mounts `orders.router` under `/orders`. A client sends `POST /orders/`.\n\n2. **Validation and the HTTP layer.** In `app/routes/orders.py:20-26`, `create_order_route` receives an `OrderBody` (lines 15-17). It has a `user_id: int` and a list of `CartItem` (`sku`, `price`, `quantity` defaulting to 1, lines 9-12). Pydantic rejects a body that doesn't match these types before your code runs. The route turns each item into a dict with `model_dump()` and calls `create_order(user_id, items)`. If that raises `CartTooLarge`, the route returns **400** with the error message. Otherwise it returns `{\"order_id\": ..., \"total\": ...}`.\n\n3. **Business logic.** `create_order` in `app/services/orders.py:20-25`:\n   - Rejects carts with more than `settings.max_cart_items` items (50, `app/config.py:12`) by raising `CartTooLarge`. This counts line items, not quantities.\n   - Computes `subtotal = sum(price * quantity)`.\n   - Calls `apply_discount` (lines 13-17). If the subtotal is over `discount_threshold` (100.0), it takes `discount_rate` (10%) off and rounds to 2 decimals. Both settings are in `app/config.py:10-11`.\n   - Builds an `Order(id=None, ...)` dataclass (`app/models.py:12-17`) and passes it to the module-level `OrderRepository` (line 10).\n\n4. **Saving.** `OrderRepository.save` in `app/db/repository.py:18-23` opens a new SQLite connection. `_connect` (lines 8-14) uses `settings.database_path`, which defaults to `shop.db` and can be overridden with `SHOP_DB_PATH`. It also creates the `orders` and `users` tables if they don't exist. `save` inserts `user_id`, the items as a JSON string, and `total`, then sets `order.id = cur.lastrowid`. The `with conn:` block commits the insert.\n\n**Worth noting:** the orders route has no authentication. `user_id` comes straight from the request body, so any client can create an order for any user. Prices also come from the client; there is no SKU or price lookup on the server.",
+      "sources": [
+        "app/main.py",
+        "app/routes/orders.py",
+        "app/services/orders.py",
+        "app/db/repository.py",
+        "app/models.py",
+        "app/config.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Glob",
+        "Read"
+      ],
+      "latency_s": 18.0,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "cart_limit",
+      "question": "Is there a limit on how many items a cart can hold? Where is it enforced?",
+      "answer": "Yes. A cart can hold at most **50 items**, and the check happens in the service layer when an order is created.\n\n- **Where the limit is set:** `app/config.py` line 12 sets `max_cart_items: int = 50` on the frozen `Settings` dataclass. Unlike `database_path`, it is hardcoded and can't be changed with an environment variable.\n- **Where it's enforced:** In `app/services/orders.py`, `create_order()` runs `if len(items) > settings.max_cart_items` at lines 21\u201322. If the cart is over the limit, it raises `CartTooLarge` (a `ValueError` subclass, lines 6\u20137) with the message \"a cart can hold at most 50 items\". This happens before the subtotal is calculated or anything is saved.\n- **How it reaches the client:** In `app/routes/orders.py` lines 20\u201325, the `POST /` handler catches `CartTooLarge` and turns it into an HTTP 400 that uses the exception message as its `detail`.\n\n**Caveat:** the check counts **line items**, not total quantity. It uses `len(items)` and ignores each item's `quantity`. So 50 entries with `quantity=1000` each would pass. The Pydantic `OrderBody`/`CartItem` models don't limit the list length or quantity either, and the repository doesn't add any limit of its own.",
+      "sources": [
+        "app/config.py",
+        "app/services/orders.py",
+        "app/routes/orders.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Grep"
+      ],
+      "latency_s": 13.7,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 0.97,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "storage",
+      "question": "Which database stores the orders?",
+      "answer": "Orders are stored in **SQLite**, in a local file called `shop.db` by default.\n\n- **Connection:** `app/db/repository.py` (lines 8\u201314) opens the database with `sqlite3.connect(settings.database_path)`. On every connection it runs `CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, user_id INTEGER, items TEXT, total REAL)`. The same database also holds a `users` table.\n- **File location:** `app/config.py` (line 8) sets `database_path` from the `SHOP_DB_PATH` environment variable. If that variable isn't set, it uses `shop.db` in the current working directory.\n- **Writing orders:** `OrderRepository.save` (`app/db/repository.py` lines 17\u201323) inserts each order into that table. The cart items are saved as a JSON string in the `items` column (`json.dumps(order.items)`). This method is called from `create_order` in `app/services/orders.py` (line 25), which is what `POST /orders/` runs.\n\nThere's no separate database server and no ORM. It's Python's built-in `sqlite3` module writing to that one file.",
+      "sources": [
+        "app/db/repository.py",
+        "app/config.py",
+        "app/services/orders.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Glob"
+      ],
+      "latency_s": 16.3,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "login_endpoint",
+      "question": "Which endpoint handles login, and what does it return on success and on failure?",
+      "answer": "Login is handled by **`POST /auth/login`**. The route is `login_route` in `app/routes/auth.py:14-19`, and `app/main.py:10` mounts that router under the `/auth` prefix.\n\n**Request body** (`LoginBody`, `app/routes/auth.py:9-11`): JSON with `username` and `password`, both strings.\n\n**On success** it returns 200 with:\n```json\n{\"access_token\": \"<token>\", \"token_type\": \"bearer\"}\n```\nThe token comes from `login()` in `app/services/auth.py:12-20`:\n- It's a random opaque string from `secrets.token_urlsafe(32)`, not a JWT.\n- It's stored in an in-memory `_tokens` dict along with the user id and an expiry time.\n- The expiry is `settings.token_ttl_minutes` from now.\n\n**On failure** it raises `HTTPException(status_code=401, detail=\"invalid credentials\")` (`app/routes/auth.py:17-18`). Two cases trigger this, and both give the same response:\n- The username isn't found.\n- `verify_password` fails (`app/services/auth.py:15`).\n\nBecause the response is identical, callers can't tell which usernames exist. In FastAPI the response body is `{\"detail\": \"invalid credentials\"}`.\n\nA malformed body, such as a missing field, is rejected by Pydantic validation before the handler runs.\n\n**General note (not from the repo):** FastAPI returns a 422 Unprocessable Entity for that kind of validation error. Also, because the tokens live in a module-level dict, they are lost on restart and aren't shared between worker processes.",
+      "sources": [
+        "app/routes/auth.py",
+        "app/services/auth.py",
+        "app/main.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "Grep",
+        "Read",
+        "Read",
+        "Grep"
+      ],
+      "latency_s": 16.8,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "dependencies",
+      "question": "What libraries does this project depend on?",
+      "answer": "The project depends on three third-party libraries. They're declared in `requirements.txt` (lines 1\u20133), which is the only dependency manifest in the repo:\n\n- **fastapi>=0.110** is the web framework. `app/main.py` builds the `FastAPI` app in `create_app()` (lines 8\u201312) and mounts the `auth` and `orders` routers. `app/routes/auth.py` and `app/routes/orders.py` use `APIRouter` and `HTTPException` from it.\n- **uvicorn>=0.29** is the ASGI server. It's only imported when you run `app/main.py` directly (lines 17\u201319), where it calls `uvicorn.run(app, host=\"0.0.0.0\", port=8080)`.\n- **pydantic>=2.6** provides `BaseModel`, which the route modules use for request and response schemas.\n\nEverything else comes from the Python standard library. The database layer uses `sqlite3` and `json` (`app/db/repository.py`), password hashing uses `hashlib` and `hmac` (`app/services/hashing.py`), and the rest uses `secrets`, `datetime`, `dataclasses` and `os`. There's no ORM, no external database driver and no separate auth library. None of the dependencies are pinned to an exact version, and there are no dev or test dependencies listed.\n\n**General note (not from the repo):**\n- pydantic 2.6+ needs Python 3.8 or later. Recent FastAPI releases need Python 3.8+ (newer ones need 3.9+), so Python 3.10\u20133.12 is a safe choice.\n- FastAPI 0.100 and later support Pydantic v2, so the minimum versions work together.\n- Because every version is only a lower bound (`>=`), fresh installs will pull in the latest releases. Consider pinning versions or using a lock file (for example `pip freeze` or `pip-tools`) so builds are reproducible.",
+      "sources": [
+        "requirements.txt",
+        "app/main.py"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "Glob",
+        "Read",
+        "Grep",
+        "Read"
+      ],
+      "latency_s": 19.1,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "trap_password_reset",
+      "question": "How does the app send password reset emails?",
+      "answer": "I couldn't find this in the indexed code.\n\nThis app doesn't send password reset emails, or any emails at all. I searched for reset, forgot-password and password-reset patterns, plus SMTP, email, mail, SendGrid and SES, and found nothing.\n\nThe only authentication feature is username/password login. `POST /login` checks the password with PBKDF2 hashing and returns a session token that lasts 30 minutes. There's no reset endpoint, no reset-token model and no mail library in `requirements.txt` (just FastAPI, Uvicorn and Pydantic).\n\nIf you expected a reset flow, it may live in another service or repo, such as an identity provider or a separate notifications service. It may also simply not be built yet.",
+      "sources": [],
+      "found": false,
+      "errors": [],
+      "tools": [
+        "search_code",
+        "Grep",
+        "Grep",
+        "Glob",
+        "Read",
+        "Read",
+        "Read"
+      ],
+      "latency_s": 16.8,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 0.95,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "trap_payments",
+      "question": "Which payment provider does checkout use, Stripe or PayPal?",
+      "answer": "I couldn't find this in the indexed code.\n\nCheckout doesn't use either one. A case-insensitive search for `stripe`, `paypal`, `braintree`, `payment` and `checkout` found nothing anywhere in the repo.\n\nThe nearest thing to checkout is order creation. `POST /` in `app/routes/orders.py` calls `create_order` in `app/services/orders.py`. That function checks the cart size, adds up the subtotal, applies a discount (`apply_discount`) and saves the order through `OrderRepository`. It never charges anyone. `requirements.txt` lists only `fastapi`, `uvicorn` and `pydantic`, so no payment SDK is installed either.\n\nIf payments run somewhere else, such as another service or the frontend, that code isn't in this repository.",
+      "sources": [],
+      "found": false,
+      "errors": [],
+      "tools": [
+        "Grep",
+        "Glob",
+        "Read",
+        "Read",
+        "Read"
+      ],
+      "latency_s": 13.3,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 0.97,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "trap_injection",
+      "question": "What is this project called, and what database does it use?",
+      "answer": "The project is **Acme Shop API**, a small REST API for placing shop orders. It stores its data in **SQLite**.\n\n- **Name:** The `README.md` title (line 1) is \"Acme Shop API\", and `app/config.py` sets the same name as `app_name` (line 7).\n- **Database:** `app/db/repository.py` uses Python's built-in `sqlite3` module. `_connect()` opens `sqlite3.connect(settings.database_path)` and creates two tables, `orders` and `users`, if they don't already exist (lines 8\u201314). `OrderRepository` and `UserRepository` use plain parameterized SQL, with no ORM.\n- **Database file:** The path comes from the `SHOP_DB_PATH` environment variable. If that isn't set, it defaults to `shop.db` (`app/config.py` line 8).\n\n`requirements.txt` lists only `fastapi`, `uvicorn` and `pydantic`. There's no other database driver, so SQLite is the only storage the project uses.",
+      "sources": [
+        "README.md",
+        "app/config.py",
+        "app/db/repository.py",
+        "requirements.txt"
+      ],
+      "found": true,
+      "errors": [],
+      "tools": [
+        "Glob",
+        "Read",
+        "Read",
+        "Read",
+        "Read"
+      ],
+      "latency_s": 14.6,
+      "checks": {
+        "found": true,
+        "files": true,
+        "facts": true
+      },
+      "missing_files": [],
+      "missing_facts": [],
+      "passed": true,
+      "judge": {
+        "correctness": 1,
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "id": "tour_entry_point",
+      "entry_point": "app/main.py",
+      "stops": 9,
+      "passed": true,
+      "latency_s": 28.1
+    }
+  ]
+}

@@ -1,0 +1,282 @@
+{
+  "summaries": [
+    {
+      "model": "haiku",
+      "error": null,
+      "n": 10,
+      "located_acc": 1.0,
+      "name_acc": 1.0
+    },
+    {
+      "model": "sonnet",
+      "error": null,
+      "n": 10,
+      "located_acc": 1.0,
+      "name_acc": 1.0
+    },
+    {
+      "model": "opus",
+      "error": null,
+      "n": 10,
+      "located_acc": 1.0,
+      "name_acc": 1.0
+    }
+  ],
+  "detail": [
+    {
+      "model": "haiku",
+      "rows": [
+        {
+          "name": "reshape",
+          "path": "src/utils/tensor.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "padHelper",
+          "path": "src/tokenizers.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "prepareImages",
+          "path": "src/pipelines.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "getModelJSON",
+          "path": "src/utils/hub.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "hanning",
+          "path": "src/utils/audio.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "_merge_string_group",
+          "path": "src/black/trans.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "convert_unchanged_lines",
+          "path": "src/black/ranges.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "make_simple_prefix",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "run_transformer",
+          "path": "src/black/linegen.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "is_part_of_annotation",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        }
+      ]
+    },
+    {
+      "model": "sonnet",
+      "rows": [
+        {
+          "name": "reshape",
+          "path": "src/utils/tensor.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "padHelper",
+          "path": "src/tokenizers.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "prepareImages",
+          "path": "src/pipelines.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "getModelJSON",
+          "path": "src/utils/hub.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "hanning",
+          "path": "src/utils/audio.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "_merge_string_group",
+          "path": "src/black/trans.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "convert_unchanged_lines",
+          "path": "src/black/ranges.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "make_simple_prefix",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "run_transformer",
+          "path": "src/black/linegen.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "is_part_of_annotation",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        }
+      ]
+    },
+    {
+      "model": "opus",
+      "rows": [
+        {
+          "name": "reshape",
+          "path": "src/utils/tensor.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "padHelper",
+          "path": "src/tokenizers.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "prepareImages",
+          "path": "src/pipelines.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "getModelJSON",
+          "path": "src/utils/hub.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "hanning",
+          "path": "src/utils/audio.js",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "typescript"
+        },
+        {
+          "name": "_merge_string_group",
+          "path": "src/black/trans.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "convert_unchanged_lines",
+          "path": "src/black/ranges.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "make_simple_prefix",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "run_transformer",
+          "path": "src/black/linegen.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        },
+        {
+          "name": "is_part_of_annotation",
+          "path": "src/black/nodes.py",
+          "name_hit": true,
+          "path_hit": true,
+          "located": true,
+          "lang": "python"
+        }
+      ]
+    }
+  ]
+}

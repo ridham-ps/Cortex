@@ -57,24 +57,43 @@ def resolve_subscription_auth(settings: Settings) -> dict[str, str]:
     return env
 
 
-def run_sync(coro_factory: Callable[[], Any]) -> Any:
+# One agent run (all its turns) must finish within this, or it is cancelled: a
+# hung CLI connection otherwise blocks the caller forever.
+AGENT_TIMEOUT_S = float(os.getenv("ONBOARDING_AGENT_TIMEOUT_S", "600"))
+
+
+class AgentTimeoutError(TimeoutError):
+    pass
+
+
+def run_sync(coro_factory: Callable[[], Any], timeout_s: float | None = None) -> Any:
     """Run an async coroutine to completion from sync code.
 
     Always executes in a fresh thread with a private event loop so it works even
     when the calling thread already has a running loop. `coro_factory` is a
     zero-arg callable that builds the coroutine *inside* the worker thread.
+    The run is cancelled after `timeout_s` (default AGENT_TIMEOUT_S).
     """
+    timeout_s = AGENT_TIMEOUT_S if timeout_s is None else timeout_s
     box: dict[str, Any] = {}
+
+    async def bounded() -> Any:
+        try:
+            return await asyncio.wait_for(coro_factory(), timeout_s)
+        except asyncio.TimeoutError:
+            raise AgentTimeoutError(f"agent_timeout: no reply within {timeout_s:g}s") from None
 
     def runner() -> None:
         try:
-            box["value"] = asyncio.run(coro_factory())
+            box["value"] = asyncio.run(bounded())
         except BaseException as exc:  # noqa: BLE001 — re-raised on the calling thread
             box["error"] = exc
 
     t = threading.Thread(target=runner, daemon=True)
     t.start()
-    t.join()
+    t.join(timeout_s + 60)  # backstop in case cancellation itself hangs
+    if t.is_alive():
+        raise AgentTimeoutError(f"agent_timeout: no reply within {timeout_s:g}s (cancel hung)")
     if "error" in box:
         raise box["error"]
     return box.get("value")
@@ -109,27 +128,33 @@ class ClaudeConnection:
         opts.update(overrides)
         return ClaudeAgentOptions(**opts)
 
-    def complete(self, system: str, user: str) -> str:
-        """One tool-less question → answer text, retried with backoff
-        (ONBOARDING_MAX_RETRIES). Used by the RAGAS benchmark's judge."""
+    def complete(self, system: str, user: str, output_schema: Optional[dict] = None) -> Any:
+        """One tool-less question → answer text, or a dict matching `output_schema`
+        (structured output). Retried with backoff (ONBOARDING_MAX_RETRIES).
+        Used by the benchmarks' LLM judges, not by the app."""
         attempts = max(1, self.settings.max_retries + 1)
         last: Optional[Exception] = None
         for attempt in range(attempts):
             try:
-                return self._complete_once(system, user)
+                return self._complete_once(system, user, output_schema)
             except Exception as exc:  # noqa: BLE001
                 last = exc
                 if attempt < attempts - 1:
                     time.sleep(min(2.0, 0.5 * (2 ** attempt)))
         raise RuntimeError(f"{self.name} failed after {attempts} attempt(s): {last}") from last
 
-    def _complete_once(self, system: str, user: str) -> str:
+    def _complete_once(self, system: str, user: str, output_schema: Optional[dict] = None) -> Any:
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
 
-        async def _run() -> str:
+        # structured output may take an extra internal turn to produce the JSON
+        extra = {"output_format": {"type": "json_schema", "schema": output_schema},
+                 "max_turns": 3} if output_schema else {"max_turns": 1}
+
+        async def _run() -> Any:
             final: Optional[str] = None
+            structured: Any = None
             text_parts: list[str] = []
-            async for msg in query(prompt=user, options=self.base_options(system_prompt=system, max_turns=1)):
+            async for msg in query(prompt=user, options=self.base_options(system_prompt=system, **extra)):
                 if isinstance(msg, AssistantMessage):
                     if msg.error:
                         raise RuntimeError(f"claude_sdk error: {msg.error}")
@@ -137,7 +162,11 @@ class ClaudeConnection:
                 elif isinstance(msg, ResultMessage):
                     if msg.is_error:
                         raise RuntimeError(f"claude_sdk result error: {msg.errors or msg.subtype}")
-                    final = msg.result
+                    final, structured = msg.result, msg.structured_output
+            if output_schema:
+                if not isinstance(structured, dict):
+                    raise RuntimeError("no structured output from the judge")
+                return structured
             return (final or "".join(text_parts)).strip()
 
         return run_sync(_run)

@@ -277,8 +277,15 @@ model: grounded sources, invented paths being dropped, honest "not found", failu
 reported clearly, the API contracts. CI runs it on every push (`.github/workflows/ci.yml`).
 
 To measure the *real* agent's answer quality, run the live benchmarks (they use your
-Claude login): `python -m evals.ragas_eval` and `python -m evals.repoqa_eval`. See
-[docs/eval-guide.md](docs/eval-guide.md).
+Claude login):
+
+- `python -m evals.golden_eval`: a fixed repo with **preset expected answers** (29 questions
+  including follow-ups, git history and "not found"/prompt-injection traps, plus tour and
+  walkthrough checks). Latest: 20/20 passed.
+- `python -m evals.ragas_eval`: a judge scores whether answers are supported by the cited code.
+- `python -m evals.repoqa_eval`: finds functions from descriptions in real open-source repos.
+
+See [docs/eval-guide.md](docs/eval-guide.md).
 
 ---
 

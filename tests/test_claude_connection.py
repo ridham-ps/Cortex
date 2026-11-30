@@ -69,3 +69,19 @@ def test_search_code_tool_runs_on_the_executor_and_records_what_it_showed():
     assert ex.used_paths == {"src/auth.py"}                       # grounding sees it
     assert ex.call_log == [{"tool": "search_code", "input": {"query": "login", "top_k": 8}}]
     assert [e["type"] for e in events] == ["tool_call", "tool_result"] and events[1]["ok"] is True
+
+
+def test_run_sync_cancels_a_hung_agent():
+    """A hung CLI connection must not block forever: the run is cancelled."""
+    import asyncio
+
+    import pytest
+
+    from cortex.agents.claude import AgentTimeoutError, run_sync
+
+    async def hang():
+        await asyncio.sleep(60)
+
+    with pytest.raises(AgentTimeoutError, match="agent_timeout"):
+        run_sync(hang, timeout_s=0.2)
+    assert run_sync(lambda: asyncio.sleep(0, result="ok"), timeout_s=5) == "ok"

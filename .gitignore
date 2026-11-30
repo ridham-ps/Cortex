@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Secrets / local config
+.env
+.claude/settings.local.json
+
+# Runtime artifacts
+trace.json
+*.log
+.kt_index/
+.kt_repos/
+
+# Evals: keep results and run history, ignore only the downloaded dataset cache
+evals/.cache/
+!evals/runs/*.log

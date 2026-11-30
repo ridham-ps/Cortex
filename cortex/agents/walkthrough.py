@@ -249,23 +249,30 @@ def _write_section(ns: str, store, known: set[str], settings: Settings,
     ex = ToolExecutor(namespace=ns, store=store)
     reply: dict = {}
     body, takeaways = "", []
+    errors: list[str] = []
     try:
         reply, _ = loop.run_tool_agent(
             ex, WRITER_SYSTEM_PROMPT, _writer_prompt(ns, stack, outline, section),
-            max_turns=WRITER_MAX_TURNS, settings=settings, errors=[], output_schema=WRITER_SCHEMA)
+            max_turns=WRITER_MAX_TURNS, settings=settings, errors=errors, output_schema=WRITER_SCHEMA)
         body = reply.get("explanation", "").strip()
         takeaways = [t.strip() for t in reply.get("takeaways", []) if t.strip()][:3]
     except Exception as exc:  # noqa: BLE001 — one failed section must not sink the rest
+        errors.append(str(exc)[:200])
         logger.warning("walkthrough_writer_failed key=%s error=%s", section["key"], str(exc)[:120])
 
+    error = None
     if not body:
         body = "_The writer agent could not complete this section. Regenerate the walkthrough to retry._"
+        error = "; ".join(errors)[:300] or "empty reply"
     # sources: the files the writer says it relied on, kept only if real AND read
     cited = [loop.resolve_indexed_path(f, known) for f in reply.get("files", [])]
     files = list(dict.fromkeys(p for p in cited if p and p in ex.used_paths)) \
         or [f for f in section["files"] if f in ex.used_paths] or section["files"]
-    return {"key": section["key"], "title": section["title"], "body": body,
-            "takeaways": takeaways, "files": files[:8]}
+    out = {"key": section["key"], "title": section["title"], "body": body,
+           "takeaways": takeaways, "files": files[:8]}
+    if error:
+        out["error"] = error  # why the section failed (rate limit, outage, timeout...)
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────────

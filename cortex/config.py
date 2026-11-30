@@ -79,9 +79,8 @@ class Settings:
     # Where cloned repos are kept (one folder per repo) so agents can read the
     # real files. Local-folder ingests are read in place and never copied here.
     repos_dir: str = field(default_factory=lambda: os.getenv("ONBOARDING_REPOS_DIR", ".kt_repos"))
-    # Guided tour length is DYNAMIC: it scales with the repo's size and how many
-    # distinct areas it has, clamped to [min, max] so a tiny repo isn't padded and
-    # a huge one stays finishable. Not a fixed stop count.
+    # Guided tour length: the tour agent is asked for roughly one stop per 7 source
+    # files, kept between these bounds, and Python caps the result at the max.
     tour_min_stops: int = field(default_factory=lambda: _int("ONBOARDING_TOUR_MIN_STOPS", 5))
     tour_max_stops: int = field(default_factory=lambda: _int("ONBOARDING_TOUR_MAX_STOPS", 20))
     chunk_chars: int = field(default_factory=lambda: _int("ONBOARDING_CHUNK_CHARS", 1200))

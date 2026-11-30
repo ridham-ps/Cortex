@@ -1,0 +1,89 @@
+{
+  "summaries": [
+    {
+      "model": "default",
+      "error": null,
+      "failed_questions": 0,
+      "faithfulness": 0.906,
+      "answer_relevancy": 0.952,
+      "context_relevance": 0.88,
+      "abstention_ok": 1.0,
+      "avg_latency": 22.083
+    }
+  ],
+  "detail": [
+    {
+      "model": "default",
+      "rows": [
+        {
+          "id": "claude_auth",
+          "latency": 21.0,
+          "grounded": true,
+          "n_sources": 3,
+          "answer": "Cortex reaches Claude through the Claude Agent SDK (`claude-agent-sdk`), which starts the bundled Claude Code CLI as a subprocess. It signs in only with your **Claude Pro/Max subscription over OAuth** and never uses an API key (`cortex/agents/claude.py:1-16`).\n\n**How login works:** `resolve_subscription_auth()` in `cortex/agents/claude.py:34-57` checks the login before anything runs. `ClaudeConnection.__init__` calls it at line 90 so a bad login fails immediately. It accepts either of these:\n1. A long-lived token from `claude setup-token`, stored in `CLAUDE_CODE_OAUTH_TOKEN`. `Settings.claude_sdk_oauth_token` reads this variable (`cortex/config.py:33`).\n2. A one-time interactive `claude` login, which leaves `~/.claude/.credentials.json`.\n\nIf it finds neither, it raises `RuntimeError(\"no Claude subscription login found...\")`. If there is a token, it passes it to the CLI subprocess explicitly, in the `env` dict that `base_options()` puts into `ClaudeAgentOptions(env=...)` (lines 53-57, 107).\n\n**If `ANTHROPIC_API_KEY` is set:** Cortex refuses to start. The first check (lines 41-45) raises:\n\n> `ANTHROPIC_API_KEY is set. Cortex runs only on your Claude subscription login, and a key would override it and bill the API \u2014 unset ANTHROPIC_API_KEY.`\n\nThe reason is that the CLI ranks `ANTHROPIC_API_KEY` above OAuth. If the key were present, the CLI would quietly switch to the metered, billed API (docstring at lines 37-39; `cortex/config.py:30`; `README.md:111-119`). Cortex does not ignore or strip the key; it fails outright. The only exceptions are the eval scripts: `evals/ragas_eval.py:34` and `evals/repoqa_eval.py:36` remove the variable with `os.environ.pop(\"ANTHROPIC_API_KEY\", None)` so they run on subscription OAuth. `tests/test_claude_connection.py` tests the refusal.\n\n**Model choice:** `CLAUDE_SDK_MODEL` selects the model. If it is empty, the subscription's default model is used (`config.py:31-32`, `claude.py:91`).",
+          "ragas": {
+            "faithfulness": 0.84,
+            "answer_relevancy": 0.95,
+            "context_relevance": 0.85
+          }
+        },
+        {
+          "id": "agent_tools",
+          "latency": 25.1,
+          "grounded": true,
+          "n_sources": 3,
+          "answer": "Two kinds of tools are exposed: Claude Code's own **Read, Grep and Glob**, and one custom tool, **`search_code`**. Everything is set up in `run_tool_agent()` in `cortex/agents/loop.py`. Other tools are blocked at three layers: deny-by-default options, an explicit allow-list, and a path fence hook.\n\n**How the tools are exposed**\n- **Built-in tools:** `_BUILTIN_TOOLS = [\"Read\", \"Grep\", \"Glob\"]` is defined at `cortex/agents/loop.py:37`. At line 132 it is passed as `tools=` to `claude.base_options(...)`, so only these three of Claude Code's built-ins are enabled. `cwd=str(root)` (line 135) sets the working directory to the repo folder.\n- **`search_code`:** `_search_code_server()` (`loop.py:260-265`) builds an in-process MCP server named `\"kt\"` with `create_sdk_mcp_server`.\n  - Its one tool is made by `_search_code_tool()` (`loop.py:268-281`). That function wraps a handler with the SDK's `tool(...)` decorator.\n  - The tool's name, description and input schema come from `SEARCH_CODE_TOOL` in `cortex/agents/tools.py:22-28`.\n  - The handler calls `executor.search_code(...)` (`tools.py:53-69`), which queries the vector store, records the call in `call_log` and records each result file in `used_paths`.\n  - The server is registered as `mcp_servers={\"kt\": ...}` (line 133), so Claude sees the tool as `mcp__kt__search_code` (`_SEARCH_CODE`, line 38).\n- **Prompt:** `TOOLS_GUIDE` (lines 52-71) is appended to Claude Code's preset system prompt (lines 130-131). It tells the model what each tool does and when to use it.\n\n**What stops it from using other tools**\n1. **Locked-down defaults:** `ClaudeAgentOptions` is built by `base_options()` in `cortex/agents/claude.py:97-111`.\n   - It starts from `tools=[]` (\"disable ALL built-in tools (Read, Bash, ...)\") and `allowed_tools=[]`.\n   - `setting_sources=None` means no CLAUDE.md or settings files are loaded, not even from the repo.\n   - The loop's overrides add back only the three built-ins and the one MCP server. Bash, Write, Edit, WebFetch and the rest are never enabled.\n2. **Allow-list:** `allowed_tools=list(_BUILTIN_TOOLS) + [_SEARCH_CODE]` (`loop.py:134`) names exactly four tools. `base_options` also sets `permission_mode=\"bypassPermissions\"`, so there are no permission prompts. That is only safe because the tool set is already restricted to read-only tools, as the comment at `claude.py:103` notes (\"only our own read-only tools can run\").\n3. **Path fence:** `PreToolUse` and `PostToolUse` hooks are attached to `Read|Grep|Glob` (lines 128 and 136-137).\n   - `_fence_hooks()` / `_fence_violation()` (`loop.py:180-229`) returns `permissionDecision: \"deny\"` if a path resolves outside the repo root.\n   - It also denies anything inside `.git`, and any Glob/Grep pattern that is absolute, starts with a drive letter, or contains `..`.\n   - Denied calls are still recorded in `executor.call_log` with a `denied` reason.\n   - The post hook records which indexed files each call actually showed in `executor.used_paths`, and grounding checks use that set.\n\nTogether these make the agent read-only and keep it inside the repo folder.",
+          "ragas": {
+            "faithfulness": 0.93,
+            "answer_relevancy": 0.93,
+            "context_relevance": 0.95
+          }
+        },
+        {
+          "id": "source_selection",
+          "latency": 26.2,
+          "grounded": true,
+          "n_sources": 2,
+          "answer": "Claude proposes the sources, and Python keeps only the ones it can check. A cited file survives only if it is a real indexed file **and** the agent actually saw it during the run.\n\n**1. Claude cites them in structured output.** `CHAT_SCHEMA` in `cortex/agents/chat.py:100-118` makes the final answer `{found, answer, sources[{path, line_start, line_end}]}`. The system prompt (`chat.py:61-67`) tells Claude to list only files it opened that the answer relies on, and to leave `sources` empty when `found` is false.\n\n**2. \"Seen\" files are recorded during the run.** The `post` hook in `cortex/agents/loop.py:195-206` adds every `Read` file to `executor.used_paths`. For Grep and Glob, it adds every indexed path that appears in the result. `search_code` adds each hit's path itself (`cortex/agents/tools.py:66`). So \"seen\" means the file came back from any tool, not only from `Read`.\n\n**3. Python filters the citations.** `_build_response` (`chat.py:207-218`) returns no sources when `found` is false. Otherwise it calls `_grounded_sources` (`chat.py:278-299`), which for each cited entry:\n- maps the path to an indexed path with `loop.resolve_indexed_path` (`loop.py:285-297`). That allows an exact match or a single matching path ending; anything else is treated as invented and dropped. The pseudo-paths `feature-map` and `git-history` are excluded too (`loop.py:74`).\n- skips duplicates and any path not in `executor.used_paths`.\n- builds a `Source` with `score=1.0` and `used=True`, using the cited lines (clamped so `start \u2265 1` and `end \u2265 start`). The snippet is those lines read from disk, capped at 400 characters (`_lines`, `chat.py:302-309`), or the file's first indexed chunk if the read fails.\n\n**4. Downstream effects.** `grounded = bool(sources)`. The surviving paths feed `build_wiring` for the \"how these files connect\" diagram (`chat.py:220-225`). Up to 14 sources are saved in chat history so the UI can restore the session (`chat.py:249-258`).\n\nRanking or relevance scores play no part in this. The final list is Claude's citations, filtered for being real and seen.",
+          "ragas": {
+            "faithfulness": 0.93,
+            "answer_relevancy": 0.96,
+            "context_relevance": 0.85
+          }
+        },
+        {
+          "id": "hybrid_search",
+          "latency": 22.7,
+          "grounded": true,
+          "n_sources": 2,
+          "answer": "The two result lists are merged with **Reciprocal Rank Fusion (RRF)**. RRF uses each result's rank, not its raw score, so the TF-IDF and cosine scores never have to be put on the same scale. All of this is in `cortex/index/hybrid_store.py`.\n\n**Search path:** `HybridStore.search`, lines 83\u201391:\n1. It asks for more results than needed: `fetch = max(k * 2, 10)`. This gives the fusion step more candidates than just the top k.\n2. It always runs `TfidfStore.search`.\n3. It runs `DenseStore.search` only if `self._dense.exists(namespace)`, meaning that namespace has dense vectors.\n4. If only the TF-IDF list exists, it returns that list's top k unchanged. Otherwise it calls `rrf_merge(lists, k)`.\n\n**Fusion:** `rrf_merge`, lines 24\u201338. For every list, and every result in it at 0-based position `rank`, it adds `1 / (_RRF_K + rank + 1)` to that chunk id's total, with `_RRF_K = 60` (line 21). So:\n- A chunk that both retrievers return gets a contribution from each list. Chunks both sides agree on therefore rise to the top.\n- Chunks are deduplicated by `id`. The first copy seen is kept (`setdefault`), which is the TF-IDF copy, since that list comes first.\n- Totals are sorted in descending order and cut to the top `k`. Each result's `score` is replaced by the fused value, rounded to 4 decimal places.\n\n**Indexing and the fallback:** `HybridStore.index`, lines 52\u201381, builds dense embeddings only when `len(chunks) <= settings.hybrid_max_chunks`. That limit defaults to 4000 and can be changed with `ONBOARDING_HYBRID_MAX_CHUNKS` (`cortex/config.py:75`). Above the limit it deletes any old `dense.npy` / `dense_keys.json` files and builds the TF-IDF index only, so search quietly runs TF-IDF alone. The dense index is built before the TF-IDF one because dense reuse may need the previous `chunks.json`, which the TF-IDF step overwrites. Finally, `meta.json` is updated to `backend: \"hybrid\"` and `dense: true/false`.\n\nThe docstring (lines 1\u201311) explains the design: TF-IDF finds exact identifiers, and dense embeddings catch different wording for the same thing (for example \"sign in\" \u2192 `login`). The hybrid backend is turned on with `ONBOARDING_VECTOR_BACKEND=hybrid`; TF-IDF alone remains the default.",
+          "ragas": {
+            "faithfulness": 0.93,
+            "answer_relevancy": 0.97,
+            "context_relevance": 0.85
+          }
+        },
+        {
+          "id": "api_auth",
+          "latency": 22.7,
+          "grounded": true,
+          "n_sources": 3,
+          "answer": "Both checks run in one FastAPI dependency, `require_auth` in `api/server.py` (lines 73\u201383). Protected routes attach it with `_: str = Depends(require_auth)`.\n\n**Bearer check**\n- The token is taken from the `Authorization` header: if the header starts with `bearer ` (any capitalisation), it uses everything after the first 7 characters, trimmed. Otherwise the token is an empty string (line 75).\n- `_token_ok` (lines 67\u201370) compares the token to each configured key with `hmac.compare_digest`. This is a constant-time comparison, so response timing can't leak the key's length or prefix.\n- Keys come from `ONBOARDING_API_KEYS`, a comma-separated list that defaults to `dev-local-key` (`cortex/config.py` lines 51\u201355).\n- If no keys are configured at all, every request is accepted (\"open mode\", line 77). A startup hook, `_warn_insecure_defaults` (lines 86\u201399), logs a warning when auth is open or when the default `dev-local-key` is still in use.\n- An invalid token gets `401 invalid_or_missing_api_key` (lines 81\u201382).\n\n**Rate limit**\n- `_rate_limit` (lines 57\u201364) is an in-memory sliding-window log. `_hits` maps each key to a `deque` of `time.monotonic()` timestamps, and the window is `_WINDOW_S = 60` seconds (lines 39\u201340).\n- On each call it drops timestamps older than 60 seconds. If the number left is already at the limit, it raises `429 rate_limit_exceeded`; otherwise it records the current time.\n- The limit is `ONBOARDING_RATE_LIMIT_PER_MIN`, which defaults to 60 (`cortex/config.py` line 57).\n- **Throttling happens before the 401.** A valid token gets its own bucket. Every invalid token shares one `\"anon\"` bucket (line 80). That means brute-force guessing is also capped at 60/min, and the `_hits` dictionary can't be grown without limit by sending random tokens.\n\n**Body size cap**\n`settings.max_request_bytes` (16 KB, from `ONBOARDING_MAX_REQUEST_BYTES`) is enforced separately inside the handlers through `_parse_body` (for example, lines 165 and 220). It is not part of `require_auth`.\n\n**Routes without auth**\n`GET /` and `GET /health` don't use `require_auth`, and neither does `GET /v1/agents` (line 118). `docs/api.md` says `/v1/agents` needs auth, so the docs and the code disagree there.\n\n**General note (not from the repo):** `_hits` is a module-level dictionary, so limits apply per process. With several uvicorn workers or replicas, each process keeps its own count, and the effective limit is multiplied by the number of processes. You'd need a shared store such as Redis to enforce it globally. Valid-key buckets are also never removed from the dictionary, but that's bounded by the number of configured keys.",
+          "ragas": {
+            "faithfulness": 0.9,
+            "answer_relevancy": 0.95,
+            "context_relevance": 0.9
+          }
+        },
+        {
+          "id": "not_found_control",
+          "latency": 14.8,
+          "grounded": false,
+          "n_sources": 0,
+          "answer": "I couldn't find this in the indexed code.\n\nThis repo (Cortex / KT Brain, a codebase Q&A tool) has no payment processing or Stripe integration. I searched the whole project for `stripe`, `checkout` and `payment`. Outside `.venv` third-party packages, every match is unrelated:\n\n- `evals/probe_questions.json` uses this exact question as a **negative control**, meaning a question about a feature that deliberately doesn't exist, used to check that the agent admits it found nothing.\n- `tests/test_agents.py` has a test (`test_chat_not_found_has_no_sources`) that asks \"how are payments processed?\" and expects a \"not found\" answer.\n- `cortex/index/chunker.py` uses \"checkout\" to mean a copy of the repository, not a purchase.\n- `.github/workflows/ci.yml` matches because of \"checkout\", most likely the git checkout step in CI.\n\nIf you meant another repository, it would need to be indexed first.",
+          "abstention_ok": true
+        }
+      ]
+    }
+  ]
+}
